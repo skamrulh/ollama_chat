@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Local Ollama Chat</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 16px;
+    background: #f3f4f6;
+    color: #111827;
+    line-height: 1.5;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 16px;
+  }
+  h1 { margin: 0; font-size: 1.25rem; font-weight: 600; }
+  #status {
+    font-size: 0.8rem;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: #e5e7eb;
+    color: #374151;
+  }
+  #status.online  { background: #d1fae5; color: #065f46; }
+  #status.offline { background: #fee2e2; color: #991b1b; }
+
+  #chat {
+    border: 1px solid #d1d5db;
+    border-radius: 12px;
+    background: #ffffff;
+    height: 360px;
+    overflow-y: auto;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    margin-bottom: 12px;
+  }
+
+  .msg {
+    max-width: 80%;
+    padding: 10px 14px;
+    border-radius: 12px;
+    white-space: pre-wrap;
+    word-wrap: break-word;
+  }
+  .user {
+    align-self: flex-end;
+    background: #2563eb;
+    color: #ffffff;
+    border-bottom-right-radius: 2px;
+  }
+  .assistant {
+    align-self: flex-start;
+    background: #f3f4f6;
+    color: #111827;
+    border-bottom-left-radius: 2px;
+  }
+  .thinking { font-style: italic; color: #6b7280; }
+  .error { color: #991b1b; font-size: 0.9rem; }
+
+  form { display: flex; gap: 8px; }
+  textarea {
+    flex: 1;
+    resize: vertical;
+    min-height: 48px;
+    max-height: 160px;
+    padding: 10px 14px;
+    border: 1px solid #d1d5db;
+    border-radius: 10px;
+    font: inherit;
+    font-size: 0.95rem;
+  }
+  button {
+    padding: 10px 20px;
+    border: none;
+    border-radius: 10px;
+    background: #2563eb;
+    color: #ffffff;
+    font: inherit;
+    font-size: 0.95rem;
+    cursor: pointer;
+  }
+  button:hover:not(:disabled) { background: #1d4ed8; }
+  button:disabled { opacity: 0.55; cursor: not-allowed; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Ollama Chat</h1>
+  <span id="status">Checking Ollama…</span>
+</header>
+
+<div id="chat"></div>
+
+<form id="form">
+  <textarea id="prompt" placeholder="Type a message…" required></textarea>
+  <button type="submit" id="send">Send</button>
+</form>
+
+<script>
+const chatEl = document.getElementById('chat');
+const formEl = document.getElementById('form');
+const promptEl = document.getElementById('prompt');
+const sendBtn = document.getElementById('send');
+const statusEl = document.getElementById('status');
+
+/* ------------------------------------------------------------------ */
+/* Health badge                                                       */
+/* ------------------------------------------------------------------ */
+async function checkHealth() {
+  try {
+    const res = await fetch('/health');
+    const json = await res.json();
+    statusEl.textContent = `Ollama: ${json.ollama}`;
+    statusEl.className = json.ollama === 'reachable' ? 'online' : 'offline';
+  } catch {
+    statusEl.textContent = 'Ollama: unreachable';
+    statusEl.className = 'offline';
+  }
+}
+
+checkHealth();
+setInterval(checkHealth, 15000);
+
+/* ------------------------------------------------------------------ */
+/* Helpers                                                            */
+/* ------------------------------------------------------------------ */
+function addMessage(text, who) {
+  const div = document.createElement('div');
+  div.className = `msg ${who}`;
+  div.textContent = text;
+  chatEl.appendChild(div);
+  chatEl.scrollTop = chatEl.scrollHeight;
+}
+
+function setSending(enabled) {
+  sendBtn.disabled = !enabled;
+  promptEl.disabled = !enabled;
+  if (enabled) promptEl.focus();
+}
+
+/* ------------------------------------------------------------------ */
+/* Chat submit                                                        */
+/* ------------------------------------------------------------------ */
+formEl.addEventListener('submit', async (event) => {
+  event.preventDefault();
+
+  const value = promptEl.value.trim();
+  if (!value) return;
+
+  promptEl.value = '';
+  addMessage(value, 'user');
+
+  const thinking = document.createElement('div');
+  thinking.className = 'msg assistant thinking';
+  thinking.textContent = 'Thinking…';
+  chatEl.appendChild(thinking);
+  chatEl.scrollTop = chatEl.scrollHeight;
+
+  setSending(false);
+
+  try {
+    const res = await fetch('/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: value }),
+    });
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: 'Unknown error' }));
+      throw new Error(err.detail || `HTTP ${res.status}`);
+    }
+
+    const json = await res.json();
+    thinking.remove();
+    addMessage(json.response, 'assistant');
+  } catch (err) {
+    thinking.remove();
+    const errDiv = document.createElement('div');
+    errDiv.className = 'msg assistant error';
+    errDiv.textContent = `Error: ${err.message}`;
+    chatEl.appendChild(errDiv);
+  } finally {
+    setSending(true);
+    chatEl.scrollTop = chatEl.scrollHeight;
+  }
+});
+
+/* Enter sends the message; Shift+Enter creates a newline */
+promptEl.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter' && !event.shiftKey) {
+    event.preventDefault();
+    formEl.requestSubmit();
+  }
+});
+</script>
+</body>
+</html>
